@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import socket
 import ssl
 import sys
@@ -78,6 +79,12 @@ def hsts(host, port, timeout):
     return None
 
 
+def max_age(header):
+    """Seconds a browser is told to insist on HTTPS."""
+    match = re.search(r'(?i)max-age\s*=\s*"?(\d+)', header)
+    return int(match.group(1)) if match else 0
+
+
 def grade(versions, cert_problem, header):
     """Return a letter and the reasons for it."""
     reasons = []
@@ -99,6 +106,8 @@ def grade(versions, cert_problem, header):
         lower("B", "TLS 1.3 is not offered")
     if header is None:
         lower("B", "no Strict-Transport-Security header")
+    elif max_age(header) < 15552000:
+        lower("B", "Strict-Transport-Security lasts under six months")
     return letter, reasons
 
 
