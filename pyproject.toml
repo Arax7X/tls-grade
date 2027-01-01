@@ -12,7 +12,7 @@ license = "MIT"
 dependencies = []
 
 [project.scripts]
-tls-grade = "tls_grade:main"
+tls-grade = "tls_grade:run"
 
 [tool.setuptools]
 py-modules = ["tls_grade"]
