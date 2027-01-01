@@ -18,6 +18,10 @@ def split_target(target):
     return host.strip("[]"), int(port)
 
 
+def read_targets(lines):
+    return [t for t in (line.split("#")[0].strip() for line in lines) if t]
+
+
 def handshake(host, port, context, timeout):
     with socket.create_connection((host, port), timeout=timeout) as raw:
         with context.wrap_socket(raw, server_hostname=host) as tls:
@@ -113,14 +117,24 @@ def inspect(target, timeout=5.0):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="tls-grade", description=__doc__)
-    parser.add_argument("targets", nargs="+", help="host or host:port that you are allowed to test")
+    parser.add_argument("targets", nargs="*", help="host or host:port that you are allowed to test")
+    parser.add_argument("--file", help="file with one target per line, # for comments")
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--require", choices="ABC", default="C", help="worst grade that still passes")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
+    targets = list(args.targets)
+    if args.file:
+        try:
+            with open(args.file, encoding="utf-8-sig") as handle:
+                targets += read_targets(handle)
+        except (OSError, UnicodeDecodeError) as error:
+            parser.error(str(error))
+    if not targets:
+        parser.error("give a target or --file")
     results, failed = [], False
-    for target in args.targets:
+    for target in targets:
         try:
             result = inspect(target, args.timeout)
         except OSError as error:

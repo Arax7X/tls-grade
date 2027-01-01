@@ -19,6 +19,9 @@ class GradeTest(unittest.TestCase):
         self.assertEqual(tls_grade.grade({**MODERN, "TLSv1": True}, None, "x")[0], "C")
         self.assertEqual(tls_grade.grade(MODERN, "expired", "x")[0], "F")
 
+    def test_target_file(self):
+        self.assertEqual(tls_grade.read_targets(["# hosts\n", "a.test:8443 # x\n", "\n"]), ["a.test:8443"])
+
     def test_targets(self):
         self.assertEqual(tls_grade.split_target("a.test"), ("a.test", 443))
         self.assertEqual(tls_grade.split_target("a.test:8443"), ("a.test", 8443))
