@@ -14,10 +14,10 @@ __version__ = "0.1.0"
 VERSIONS = ("TLSv1", "TLSv1_1", "TLSv1_2", "TLSv1_3")
 
 
-def split_target(target):
+def split_target(target, default=443):
     host, sep, port = target.rpartition(":")
     if not sep or not port.isdigit():
-        return target.strip("[]"), 443
+        return target.strip("[]"), default
     return host.strip("[]"), int(port)
 
 
@@ -25,13 +25,42 @@ def read_targets(lines):
     return [t for t in (line.split("#")[0].strip() for line in lines) if t]
 
 
-def handshake(host, port, context, timeout):
-    with socket.create_connection((host, port), timeout=timeout) as raw:
+def read_reply(stream):
+    """The code of one SMTP reply, which may run over several lines."""
+    while True:
+        line = stream.readline(1024)
+        if not line:
+            raise OSError("the mail server closed the connection")
+        if line[3:4] != b"-":
+            return line[:3]
+
+
+def connect(host, port, timeout, starttls=None):
+    """A connection that is ready for the TLS handshake."""
+    raw = socket.create_connection((host, port), timeout=timeout)
+    if starttls != "smtp":
+        return raw
+    try:
+        with raw.makefile("rb") as stream:
+            if read_reply(stream) != b"220":
+                raise OSError("the mail server did not greet us")
+            for command, expected in ((b"EHLO [127.0.0.1]\r\n", b"250"), (b"STARTTLS\r\n", b"220")):
+                raw.sendall(command)
+                if read_reply(stream) != expected:
+                    raise OSError(f"the mail server refused {command.split()[0].decode()}")
+    except BaseException:
+        raw.close()
+        raise
+    return raw
+
+
+def handshake(host, port, context, timeout, starttls=None):
+    with connect(host, port, timeout, starttls) as raw:
         with context.wrap_socket(raw, server_hostname=host) as tls:
             return tls.cipher()[0]
 
 
-def accepts(host, port, version, timeout):
+def accepts(host, port, version, timeout, starttls=None):
     """Whether the server completes a handshake using only this protocol version."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
@@ -42,16 +71,16 @@ def accepts(host, port, version, timeout):
     # Old versions are refused by the local library unless its security level is lowered.
     context.set_ciphers("ALL:@SECLEVEL=0")
     try:
-        handshake(host, port, context, timeout)
+        handshake(host, port, context, timeout, starttls)
     except (ssl.SSLError, ConnectionError):
         return False
     return True
 
 
-def certificate_problem(host, port, timeout, cafile=None):
+def certificate_problem(host, port, timeout, cafile=None, starttls=None):
     context = ssl.create_default_context(cafile=cafile)
     try:
-        handshake(host, port, context, timeout)
+        handshake(host, port, context, timeout, starttls)
     except ssl.SSLCertVerificationError as error:
         return error.verify_message
     except ssl.SSLError as error:
@@ -59,10 +88,10 @@ def certificate_problem(host, port, timeout, cafile=None):
     return None
 
 
-def days_left(host, port, timeout, cafile=None):
+def days_left(host, port, timeout, cafile=None, starttls=None):
     """Whole days until a trusted certificate runs out."""
     context = ssl.create_default_context(cafile=cafile)
-    with socket.create_connection((host, port), timeout=timeout) as raw:
+    with connect(host, port, timeout, starttls) as raw:
         with context.wrap_socket(raw, server_hostname=host) as tls:
             end = tls.getpeercert()["notAfter"]
     return int((ssl.cert_time_to_seconds(end) - time.time()) // 86400)
@@ -95,7 +124,7 @@ def max_age(header):
     return int(match.group(1)) if match else 0
 
 
-def grade(versions, cert_problem, header, days=None):
+def grade(versions, cert_problem, header, days=None, web=True):
     """Return a letter and the reasons for it."""
     reasons = []
     letter = "A"
@@ -114,7 +143,9 @@ def grade(versions, cert_problem, header, days=None):
         lower("C", f"still accepts {' and '.join(old)}")
     if not versions.get("TLSv1_3"):
         lower("B", "TLS 1.3 is not offered")
-    if header is None:
+    if not web:
+        pass
+    elif header is None:
         lower("B", "no Strict-Transport-Security header")
     elif max_age(header) < 15552000:
         lower("B", "Strict-Transport-Security lasts under six months")
@@ -123,18 +154,18 @@ def grade(versions, cert_problem, header, days=None):
     return letter, reasons
 
 
-def inspect(target, timeout=5.0):
-    host, port = split_target(target)
+def inspect(target, timeout=5.0, starttls=None):
+    host, port = split_target(target, 25 if starttls else 443)
     # Fail early and clearly when nothing is listening.
     socket.create_connection((host, port), timeout=timeout).close()
-    versions = {v: accepts(host, port, v, timeout) for v in VERSIONS}
-    problem = certificate_problem(host, port, timeout)
+    versions = {v: accepts(host, port, v, timeout, starttls) for v in VERSIONS}
+    problem = certificate_problem(host, port, timeout, starttls=starttls)
     try:
-        header = hsts(host, port, timeout)
+        header = None if starttls else hsts(host, port, timeout)
     except (OSError, ssl.SSLError):
         header = None
-    days = None if problem else days_left(host, port, timeout)
-    letter, reasons = grade(versions, problem, header, days)
+    days = None if problem else days_left(host, port, timeout, starttls=starttls)
+    letter, reasons = grade(versions, problem, header, days, web=not starttls)
     return {"target": f"{host}:{port}", "grade": letter, "reasons": reasons, "versions": versions,
             "expires_in_days": days}
 
@@ -142,6 +173,7 @@ def inspect(target, timeout=5.0):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="tls-grade", description=__doc__)
     parser.add_argument("targets", nargs="*", help="host or host:port that you are allowed to test")
+    parser.add_argument("--starttls", choices=["smtp"], help="upgrade a mail server's connection first (port 25)")
     parser.add_argument("--file", help="file with one target per line, # for comments")
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--require", choices="ABC", default="C", help="worst grade that still passes")
@@ -160,7 +192,7 @@ def main(argv=None):
     results, failed = [], False
     for target in targets:
         try:
-            result = inspect(target, args.timeout)
+            result = inspect(target, args.timeout, args.starttls)
         except OSError as error:
             print(f"tls-grade: {target}: {error}", file=sys.stderr)
             failed = True

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # A server that answers, without any network in the test.
 PROGRAM = """
 import sys, tls_grade
-tls_grade.inspect = lambda target, timeout=5.0: {"target": target, "grade": "A", "reasons": [], "versions": {}}
+tls_grade.inspect = lambda target, timeout=5.0, starttls=None: {"target": target, "grade": "A", "reasons": [], "versions": {}}
 sys.argv = ["tls-grade", "\\u0141odz.example"]
 raise SystemExit(tls_grade.run())
 """
