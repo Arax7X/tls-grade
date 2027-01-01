@@ -15,6 +15,7 @@ pip install git+https://github.com/Arax7X/tls-grade
 ```sh
 tls-grade yourcompany.com
 tls-grade internal.example:8443 --require A
+tls-grade --starttls smtp mail.yourcompany.com
 ```
 
 ## What it does
