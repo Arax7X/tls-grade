@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Grade the TLS setup of your own servers: protocol versions, certificate and HSTS."""
+import argparse
+import json
+import socket
+import ssl
+import sys
+import warnings
+
+__version__ = "0.1.0"
+VERSIONS = ("TLSv1", "TLSv1_1", "TLSv1_2", "TLSv1_3")
+
+
+def split_target(target):
+    host, sep, port = target.rpartition(":")
+    if not sep or not port.isdigit():
+        return target.strip("[]"), 443
+    return host.strip("[]"), int(port)
+
+
+def handshake(host, port, context, timeout):
+    with socket.create_connection((host, port), timeout=timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as tls:
+            return tls.cipher()[0]
+
+
+def accepts(host, port, version, timeout):
+    """Whether the server completes a handshake using only this protocol version."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        context.minimum_version = context.maximum_version = getattr(ssl.TLSVersion, version)
+    # Old versions are refused by the local library unless its security level is lowered.
+    context.set_ciphers("ALL:@SECLEVEL=0")
+    try:
+        handshake(host, port, context, timeout)
+    except (ssl.SSLError, ConnectionError):
+        return False
+    return True
+
+
+def certificate_problem(host, port, timeout, cafile=None):
+    context = ssl.create_default_context(cafile=cafile)
+    try:
+        handshake(host, port, context, timeout)
+    except ssl.SSLCertVerificationError as error:
+        return error.verify_message
+    except ssl.SSLError as error:
+        return error.reason or str(error)
+    return None
+
+
+def hsts(host, port, timeout):
+    """The Strict-Transport-Security header, or None."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as tls:
+            tls.sendall(f"HEAD / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
+            data = b""
+            while b"\r\n\r\n" not in data and len(data) < 65536:
+                chunk = tls.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+    for line in data.decode("latin-1").split("\r\n"):
+        name, _, value = line.partition(":")
+        if name.lower() == "strict-transport-security":
+            return value.strip()
+    return None
+
+
+def grade(versions, cert_problem, header):
+    """Return a letter and the reasons for it."""
+    reasons = []
+    letter = "A"
+
+    def lower(to, reason):
+        nonlocal letter
+        letter = max(letter, to)
+        reasons.append(reason)
+
+    if cert_problem:
+        lower("F", f"certificate not trusted: {cert_problem}")
+    if not versions.get("TLSv1_2") and not versions.get("TLSv1_3"):
+        lower("F", "no modern protocol version (TLS 1.2 or 1.3)")
+    old = [v.replace("v1_", "v1.").replace("TLSv", "TLS ") for v in ("TLSv1", "TLSv1_1") if versions.get(v)]
+    if old:
+        lower("C", f"still accepts {' and '.join(old)}")
+    if not versions.get("TLSv1_3"):
+        lower("B", "TLS 1.3 is not offered")
+    if header is None:
+        lower("B", "no Strict-Transport-Security header")
+    return letter, reasons
+
+
+def inspect(target, timeout=5.0):
+    host, port = split_target(target)
+    # Fail early and clearly when nothing is listening.
+    socket.create_connection((host, port), timeout=timeout).close()
+    versions = {v: accepts(host, port, v, timeout) for v in VERSIONS}
+    problem = certificate_problem(host, port, timeout)
+    try:
+        header = hsts(host, port, timeout)
+    except (OSError, ssl.SSLError):
+        header = None
+    letter, reasons = grade(versions, problem, header)
+    return {"target": f"{host}:{port}", "grade": letter, "reasons": reasons, "versions": versions}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="tls-grade", description=__doc__)
+    parser.add_argument("targets", nargs="+", help="host or host:port that you are allowed to test")
+    parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument("--require", choices="ABC", default="C", help="worst grade that still passes")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--version", action="version", version=__version__)
+    args = parser.parse_args(argv)
+    results, failed = [], False
+    for target in args.targets:
+        try:
+            result = inspect(target, args.timeout)
+        except OSError as error:
+            print(f"tls-grade: {target}: {error}", file=sys.stderr)
+            failed = True
+            continue
+        results.append(result)
+        if not args.json:
+            print(f"{result['grade']}  {result['target']}")
+            for reason in result["reasons"]:
+                print(f"   - {reason}")
+    if args.json:
+        print(json.dumps(results, indent=2))
+    if failed:
+        return 2
+    return 1 if any(r["grade"] > args.require for r in results) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
