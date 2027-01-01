@@ -14,7 +14,9 @@ MODERN = {"TLSv1": False, "TLSv1_1": False, "TLSv1_2": True, "TLSv1_3": True}
 
 class GradeTest(unittest.TestCase):
     def test_grades(self):
-        self.assertEqual(tls_grade.grade(MODERN, None, "max-age=1")[0], "A")
+        self.assertEqual(tls_grade.grade(MODERN, None, "max-age=31536000")[0], "A")
+        for weak in ("max-age=0", "max-age=300", "includeSubDomains"):
+            self.assertEqual(tls_grade.grade(MODERN, None, weak)[0], "B", weak)
         self.assertEqual(tls_grade.grade(MODERN, None, None)[0], "B")
         self.assertEqual(tls_grade.grade({**MODERN, "TLSv1": True}, None, "x")[0], "C")
         self.assertEqual(tls_grade.grade(MODERN, "expired", "x")[0], "F")
