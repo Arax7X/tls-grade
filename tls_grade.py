@@ -198,7 +198,8 @@ def main(argv=None):
     for target, future in waiting:
         try:
             result = future.result()
-        except OSError as error:
+        # A mistyped name or port raises these instead of a network error.
+        except (OSError, ValueError, OverflowError) as error:
             print(f"tls-grade: {target}: {error}", file=sys.stderr)
             failed = True
             continue
