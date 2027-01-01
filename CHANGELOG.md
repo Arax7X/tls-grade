@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Checks up to eight servers at once (`--jobs`), so long lists finish sooner.
 - `--starttls smtp` grades mail servers.
 - Warns when a trusted certificate expires within 14 days, and reports the days left in `--json`.
 - A Strict-Transport-Security header lasting under six months, or `max-age=0`, no longer counts as protection.

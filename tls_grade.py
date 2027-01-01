@@ -9,9 +9,12 @@ import ssl
 import sys
 import time
 import warnings
+from concurrent.futures import ThreadPoolExecutor
 
 __version__ = "0.1.0"
 VERSIONS = ("TLSv1", "TLSv1_1", "TLSv1_2", "TLSv1_3")
+# The old versions are asked for on purpose. Set once, as filters are shared between threads.
+warnings.filterwarnings("ignore", r"ssl\.TLSVersion", DeprecationWarning)
 
 
 def split_target(target, default=443):
@@ -65,9 +68,7 @@ def accepts(host, port, version, timeout, starttls=None):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DeprecationWarning)
-        context.minimum_version = context.maximum_version = getattr(ssl.TLSVersion, version)
+    context.minimum_version = context.maximum_version = getattr(ssl.TLSVersion, version)
     # Old versions are refused by the local library unless its security level is lowered.
     context.set_ciphers("ALL:@SECLEVEL=0")
     try:
@@ -175,6 +176,7 @@ def main(argv=None):
     parser.add_argument("targets", nargs="*", help="host or host:port that you are allowed to test")
     parser.add_argument("--starttls", choices=["smtp"], help="upgrade a mail server's connection first (port 25)")
     parser.add_argument("--file", help="file with one target per line, # for comments")
+    parser.add_argument("--jobs", type=int, default=8, help="servers to check at the same time (default 8)")
     parser.add_argument("--timeout", type=float, default=5.0)
     parser.add_argument("--require", choices="ABC", default="C", help="worst grade that still passes")
     parser.add_argument("--json", action="store_true")
@@ -190,9 +192,12 @@ def main(argv=None):
     if not targets:
         parser.error("give a target or --file")
     results, failed = [], False
-    for target in targets:
+    # Waiting for servers is most of the work, so several are asked at once.
+    with ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        waiting = [(target, pool.submit(inspect, target, args.timeout, args.starttls)) for target in targets]
+    for target, future in waiting:
         try:
-            result = inspect(target, args.timeout, args.starttls)
+            result = future.result()
         except OSError as error:
             print(f"tls-grade: {target}: {error}", file=sys.stderr)
             failed = True
