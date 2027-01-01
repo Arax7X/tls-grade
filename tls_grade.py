@@ -7,6 +7,7 @@ import re
 import socket
 import ssl
 import sys
+import time
 import warnings
 
 __version__ = "0.1.0"
@@ -58,6 +59,15 @@ def certificate_problem(host, port, timeout, cafile=None):
     return None
 
 
+def days_left(host, port, timeout, cafile=None):
+    """Whole days until a trusted certificate runs out."""
+    context = ssl.create_default_context(cafile=cafile)
+    with socket.create_connection((host, port), timeout=timeout) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as tls:
+            end = tls.getpeercert()["notAfter"]
+    return int((ssl.cert_time_to_seconds(end) - time.time()) // 86400)
+
+
 def hsts(host, port, timeout):
     """The Strict-Transport-Security header, or None."""
     context = ssl.create_default_context()
@@ -85,7 +95,7 @@ def max_age(header):
     return int(match.group(1)) if match else 0
 
 
-def grade(versions, cert_problem, header):
+def grade(versions, cert_problem, header, days=None):
     """Return a letter and the reasons for it."""
     reasons = []
     letter = "A"
@@ -108,6 +118,8 @@ def grade(versions, cert_problem, header):
         lower("B", "no Strict-Transport-Security header")
     elif max_age(header) < 15552000:
         lower("B", "Strict-Transport-Security lasts under six months")
+    if days is not None and days < 14:
+        lower("B", f"certificate expires in {days} day(s)")
     return letter, reasons
 
 
@@ -121,8 +133,10 @@ def inspect(target, timeout=5.0):
         header = hsts(host, port, timeout)
     except (OSError, ssl.SSLError):
         header = None
-    letter, reasons = grade(versions, problem, header)
-    return {"target": f"{host}:{port}", "grade": letter, "reasons": reasons, "versions": versions}
+    days = None if problem else days_left(host, port, timeout)
+    letter, reasons = grade(versions, problem, header, days)
+    return {"target": f"{host}:{port}", "grade": letter, "reasons": reasons, "versions": versions,
+            "expires_in_days": days}
 
 
 def main(argv=None):
