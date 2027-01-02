@@ -11,7 +11,7 @@ class JobsTest(unittest.TestCase):
     def test_servers_are_checked_together_and_listed_in_order(self):
         together = threading.Barrier(3, timeout=5)
 
-        def inspect(target, timeout=5.0, starttls=None):
+        def inspect(target, timeout=5.0, starttls=None, warn_days=14):
             together.wait()
             return {"target": target, "grade": "A", "reasons": []}
 

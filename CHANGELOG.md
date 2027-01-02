@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `--warn-days` sets how early an expiring certificate counts.
 - A mistyped host name or port no longer ends in a traceback.
 - Checks up to eight servers at once (`--jobs`), so long lists finish sooner.
 - `--starttls smtp` grades mail servers.

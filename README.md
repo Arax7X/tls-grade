@@ -24,6 +24,8 @@ A: all good. B: no TLS 1.3 or no HSTS. C: still accepts TLS 1.0 or 1.1. F: certi
 
 Mail servers have no web header and are graded without one. Up to eight servers are checked at once (`--jobs`). Only test servers you are allowed to test.
 
+Renewals take a while? `--warn-days 30` warns a month ahead.
+
 ## Licence
 
 MIT
