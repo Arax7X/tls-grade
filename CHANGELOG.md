@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `--csv` output.
 - `--starttls` also speaks IMAP and PostgreSQL.
 - `--warn-days` sets how early an expiring certificate counts.
 - A mistyped host name or port no longer ends in a traceback.
