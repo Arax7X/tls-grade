@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Grade the TLS setup of your own servers: protocol versions, certificate and HSTS."""
 import argparse
+import csv
 import json
 import os
 import re
@@ -200,6 +201,11 @@ def inspect(target, timeout=5.0, starttls=None, warn_days=14):
             "expires_in_days": days}
 
 
+def cell(text):
+    """Text that a spreadsheet shows and does not run as a formula."""
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="tls-grade", description=__doc__)
     parser.add_argument("targets", nargs="*", help="host or host:port that you are allowed to test")
@@ -212,6 +218,7 @@ def main(argv=None):
                         help="lower the grade when a certificate has fewer days left (default 14)")
     parser.add_argument("--require", choices="ABC", default="C", help="worst grade that still passes")
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--csv", action="store_true", help="a table for a spreadsheet")
     parser.add_argument("--version", action="version", version=__version__)
     args = parser.parse_args(argv)
     targets = list(args.targets)
@@ -236,11 +243,17 @@ def main(argv=None):
             failed = True
             continue
         results.append(result)
-        if not args.json:
+        if not (args.json or args.csv):
             print(f"{result['grade']}  {result['target']}")
             for reason in result["reasons"]:
                 print(f"   - {reason}")
-    if args.json:
+    if args.csv:
+        out = csv.writer(sys.stdout, lineterminator="\n")
+        out.writerow(["target", "grade", "expires_in_days", "reasons"])
+        for r in results:
+            days = r.get("expires_in_days")
+            out.writerow([cell(r["target"]), r["grade"], "" if days is None else days, cell("; ".join(r["reasons"]))])
+    elif args.json:
         print(json.dumps(results, indent=2))
     if failed:
         return 2

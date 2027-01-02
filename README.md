@@ -28,6 +28,8 @@ Renewals take a while? `--warn-days 30` warns a month ahead.
 
 `--starttls imap` and `--starttls postgres` grade mailbox and database servers the same way.
 
+`--csv` puts the grades of many servers in one spreadsheet.
+
 ## Licence
 
 MIT
