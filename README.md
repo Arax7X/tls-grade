@@ -26,6 +26,8 @@ Mail servers have no web header and are graded without one. Up to eight servers 
 
 Renewals take a while? `--warn-days 30` warns a month ahead.
 
+`--starttls imap` and `--starttls postgres` grade mailbox and database servers the same way.
+
 ## Licence
 
 MIT

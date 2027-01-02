@@ -15,6 +15,8 @@ __version__ = "0.1.0"
 VERSIONS = ("TLSv1", "TLSv1_1", "TLSv1_2", "TLSv1_3")
 # The old versions are asked for on purpose. Set once, as filters are shared between threads.
 warnings.filterwarnings("ignore", r"ssl\.TLSVersion", DeprecationWarning)
+# Services that start in plain text, and their usual ports.
+STARTTLS_PORTS = {"smtp": 25, "imap": 143, "postgres": 5432}
 
 
 def split_target(target, default=443):
@@ -38,19 +40,46 @@ def read_reply(stream):
             return line[:3]
 
 
+def upgrade_smtp(raw, stream):
+    if read_reply(stream) != b"220":
+        raise OSError("the mail server did not greet us")
+    for command, expected in ((b"EHLO [127.0.0.1]\r\n", b"250"), (b"STARTTLS\r\n", b"220")):
+        raw.sendall(command)
+        if read_reply(stream) != expected:
+            raise OSError(f"the mail server refused {command.split()[0].decode()}")
+
+
+def upgrade_imap(raw, stream):
+    if not stream.readline(1024).upper().startswith(b"* OK"):
+        raise OSError("the mail server did not greet us")
+    raw.sendall(b"a1 STARTTLS\r\n")
+    for _ in range(100):
+        line = stream.readline(1024)
+        if line.startswith(b"a1 "):
+            if line[3:5].upper() == b"OK":
+                return
+            break
+        if not line:
+            break
+    raise OSError("the mail server refused STARTTLS")
+
+
+def upgrade_postgres(raw, stream):
+    # The eight bytes that ask a PostgreSQL server to switch to TLS.
+    raw.sendall((8).to_bytes(4, "big") + (80877103).to_bytes(4, "big"))
+    if stream.read(1) != b"S":
+        raise OSError("the database does not offer TLS")
+
+
 def connect(host, port, timeout, starttls=None):
     """A connection that is ready for the TLS handshake."""
     raw = socket.create_connection((host, port), timeout=timeout)
-    if starttls != "smtp":
+    if not starttls:
         return raw
+    upgrade = {"smtp": upgrade_smtp, "imap": upgrade_imap, "postgres": upgrade_postgres}[starttls]
     try:
         with raw.makefile("rb") as stream:
-            if read_reply(stream) != b"220":
-                raise OSError("the mail server did not greet us")
-            for command, expected in ((b"EHLO [127.0.0.1]\r\n", b"250"), (b"STARTTLS\r\n", b"220")):
-                raw.sendall(command)
-                if read_reply(stream) != expected:
-                    raise OSError(f"the mail server refused {command.split()[0].decode()}")
+            upgrade(raw, stream)
     except BaseException:
         raw.close()
         raise
@@ -156,7 +185,7 @@ def grade(versions, cert_problem, header, days=None, web=True, warn_days=14):
 
 
 def inspect(target, timeout=5.0, starttls=None, warn_days=14):
-    host, port = split_target(target, 25 if starttls else 443)
+    host, port = split_target(target, STARTTLS_PORTS.get(starttls, 443))
     # Fail early and clearly when nothing is listening.
     socket.create_connection((host, port), timeout=timeout).close()
     versions = {v: accepts(host, port, v, timeout, starttls) for v in VERSIONS}
@@ -174,7 +203,8 @@ def inspect(target, timeout=5.0, starttls=None, warn_days=14):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="tls-grade", description=__doc__)
     parser.add_argument("targets", nargs="*", help="host or host:port that you are allowed to test")
-    parser.add_argument("--starttls", choices=["smtp"], help="upgrade a mail server's connection first (port 25)")
+    parser.add_argument("--starttls", choices=sorted(STARTTLS_PORTS),
+                        help="upgrade a mail or database connection first, on its usual port")
     parser.add_argument("--file", help="file with one target per line, # for comments")
     parser.add_argument("--jobs", type=int, default=8, help="servers to check at the same time (default 8)")
     parser.add_argument("--timeout", type=float, default=5.0)
