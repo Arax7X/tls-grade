@@ -125,7 +125,7 @@ def max_age(header):
     return int(match.group(1)) if match else 0
 
 
-def grade(versions, cert_problem, header, days=None, web=True):
+def grade(versions, cert_problem, header, days=None, web=True, warn_days=14):
     """Return a letter and the reasons for it."""
     reasons = []
     letter = "A"
@@ -150,12 +150,12 @@ def grade(versions, cert_problem, header, days=None, web=True):
         lower("B", "no Strict-Transport-Security header")
     elif max_age(header) < 15552000:
         lower("B", "Strict-Transport-Security lasts under six months")
-    if days is not None and days < 14:
+    if days is not None and days < warn_days:
         lower("B", f"certificate expires in {days} day(s)")
     return letter, reasons
 
 
-def inspect(target, timeout=5.0, starttls=None):
+def inspect(target, timeout=5.0, starttls=None, warn_days=14):
     host, port = split_target(target, 25 if starttls else 443)
     # Fail early and clearly when nothing is listening.
     socket.create_connection((host, port), timeout=timeout).close()
@@ -166,7 +166,7 @@ def inspect(target, timeout=5.0, starttls=None):
     except (OSError, ssl.SSLError):
         header = None
     days = None if problem else days_left(host, port, timeout, starttls=starttls)
-    letter, reasons = grade(versions, problem, header, days, web=not starttls)
+    letter, reasons = grade(versions, problem, header, days, web=not starttls, warn_days=warn_days)
     return {"target": f"{host}:{port}", "grade": letter, "reasons": reasons, "versions": versions,
             "expires_in_days": days}
 
@@ -178,6 +178,8 @@ def main(argv=None):
     parser.add_argument("--file", help="file with one target per line, # for comments")
     parser.add_argument("--jobs", type=int, default=8, help="servers to check at the same time (default 8)")
     parser.add_argument("--timeout", type=float, default=5.0)
+    parser.add_argument("--warn-days", type=int, default=14,
+                        help="lower the grade when a certificate has fewer days left (default 14)")
     parser.add_argument("--require", choices="ABC", default="C", help="worst grade that still passes")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--version", action="version", version=__version__)
@@ -194,7 +196,7 @@ def main(argv=None):
     results, failed = [], False
     # Waiting for servers is most of the work, so several are asked at once.
     with ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        waiting = [(target, pool.submit(inspect, target, args.timeout, args.starttls)) for target in targets]
+        waiting = [(target, pool.submit(inspect, target, args.timeout, args.starttls, args.warn_days)) for target in targets]
     for target, future in waiting:
         try:
             result = future.result()
